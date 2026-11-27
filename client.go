@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -128,44 +127,21 @@ func client(c *cli.Context) error {
 	}
 
 	if serverCertFile != "" {
-		// Load and verify server certificate
+		// Load and verify server certificate. The file is re-read on every
+		// handshake so a long-lived client picks up a rotated certificate.
 		logf("Loading server certificate from %q for verification", serverCertFile)
-		certPEM, err := os.ReadFile(serverCertFile)
-		if err != nil {
-			return fmt.Errorf("failed to read server certificate: %w", err)
-		}
-		certPool := x509.NewCertPool()
-		if !certPool.AppendCertsFromPEM(certPEM) {
-			return fmt.Errorf("failed to parse server certificate")
-		}
-		config.RootCAs = certPool
-		config.InsecureSkipVerify = false
-
-		// Skip hostname verification if requested (still verifies the cert itself)
 		if skipVerifyHostname {
 			log.Printf("WARNING: Skipping hostname verification (certificate is still verified)")
-			config.InsecureSkipVerify = true
-			config.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-				// Parse the certificate
-				if len(rawCerts) == 0 {
-					return fmt.Errorf("no certificates provided")
-				}
-				cert, err := x509.ParseCertificate(rawCerts[0])
-				if err != nil {
-					return fmt.Errorf("failed to parse certificate: %w", err)
-				}
-
-				// Verify against our trusted cert pool
-				opts := x509.VerifyOptions{
-					Roots:         certPool,
-					Intermediates: x509.NewCertPool(),
-				}
-				if _, err := cert.Verify(opts); err != nil {
-					return fmt.Errorf("certificate verification failed: %w", err)
-				}
-				return nil
-			}
 		}
+		verifier, err := newServerCertVerifier(serverCertFile, skipVerifyHostname, logf)
+		if err != nil {
+			return err
+		}
+		// Built-in verification would use a fixed RootCAs pool, so disable it
+		// and do the full verification in VerifyConnection, which (unlike
+		// VerifyPeerCertificate) also runs on resumed TLS sessions.
+		config.InsecureSkipVerify = true
+		config.VerifyConnection = verifier.verifyConnection
 	} else if insecure {
 		// Skip certificate verification
 		log.Printf("WARNING: Skipping TLS certificate verification (insecure mode)")
