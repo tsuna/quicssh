@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	cli "github.com/urfave/cli/v2"
 )
@@ -18,6 +20,19 @@ type patchSpec struct {
 	newValue     string // the replacement value
 	description  string // human-readable description
 	optional     bool   // if true, skip silently when the pattern is not found
+
+	// resolve, if set, adapts the spec to the file's content before it is
+	// checked or applied, e.g. to substitute minified identifiers that change
+	// between releases.
+	resolve func(content []byte, spec patchSpec) (patchSpec, error)
+}
+
+// resolved returns spec adapted to content by its resolve hook, if any.
+func (spec patchSpec) resolved(content []byte) (patchSpec, error) {
+	if spec.resolve == nil {
+		return spec, nil
+	}
+	return spec.resolve(content, spec)
 }
 
 const (
@@ -131,7 +146,7 @@ var patchSpecs = []patchSpec{
 }
 
 // devContainersPatchSpecs match the Dev Containers extension (0.469.0 to
-// 0.475.0).
+// 0.486.0).
 //
 // The extension records the port of the VS Code Server it starts inside a
 // container in ~/.vscode-server/data/Machine/.devport-<commit>. When several
@@ -148,19 +163,44 @@ var patchSpecs = []patchSpec{
 // its lifetime) to the file name, keeping it in the same directory so no
 // assumption is made about /tmp or any other location.
 var devContainersPatchSpecs = []patchSpec{
-	// The prefix deliberately avoids the minified identifiers of the
-	// path.join call (e.g. Ne/Mi/O/k in 0.469.0 became Le/Bi/M/T in
-	// 0.475.0). The ".connection-token-" declaration right before it ends
-	// the same way but is followed by "`),", so the suffix keeps the match
-	// unique to the .devport- path.
+	// The search pattern avoids the minified identifiers that keep changing
+	// between releases (the path.join call before it, e.g. Ne/Mi/O/k in
+	// 0.469.0 and Ae/ji/M/I in 0.486.0, and the variable tested right after
+	// it, w in 0.475.0 and v in 0.486.0). The ".connection-token-" declaration
+	// right before it ends the same way but is followed by "`),", so the
+	// suffix keeps the match unique to the .devport- path. The name of the
+	// mount namespace variable is read from the file by resolveDevportSpec.
 	{
 		filename:     extensionJS,
 		searchPrefix: "${e.web?\"-web\":\"\"}",
-		searchSuffix: "`);if(w.length)",
+		searchSuffix: "`);if(",
 		oldValue:     "${t.legacy?\"-legacy\":\"\"}",
-		newValue:     "${t.legacy?\"-legacy\":\"\"}${m?`-${m.replace(/\\D/g,\"\")}`:\"\"}",
+		newValue:     "${t.legacy?\"-legacy\":\"\"}${MNTNS?`-${MNTNS.replace(/\\D/g,\"\")}`:\"\"}",
 		description:  "Make .devport file name container-specific (append mount namespace id)",
+		resolve:      resolveDevportSpec,
 	},
+}
+
+// mntNSDestructuring matches the destructuring of the result of the
+// extension's process listing, e.g. "{processes:d,mntNS:m}=await", capturing
+// the name of the mount namespace variable.
+var mntNSDestructuring = regexp.MustCompile(`\{processes:[\w$]+,mntNS:([\w$]+)\}=await`)
+
+// resolveDevportSpec substitutes the minified name of the mount namespace
+// variable, as declared in the function that builds the .devport- path, for
+// the MNTNS placeholder in spec.newValue.
+func resolveDevportSpec(content []byte, spec patchSpec) (patchSpec, error) {
+	end := bytes.Index(content, []byte("`.devport-"))
+	if end < 0 {
+		return spec, fmt.Errorf(".devport- path not found")
+	}
+	matches := mntNSDestructuring.FindAllSubmatch(content[:end], -1)
+	if len(matches) == 0 {
+		return spec, fmt.Errorf("mount namespace variable not found before .devport- path")
+	}
+	name := string(matches[len(matches)-1][1])
+	spec.newValue = strings.ReplaceAll(spec.newValue, "MNTNS", name)
+	return spec, nil
 }
 
 // extensionTarget describes a VS Code extension whose bundled JavaScript
@@ -219,6 +259,10 @@ func checkPatchStatus(filePath string, spec patchSpec) patchStatus {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return patchStatusError
+	}
+	spec, err = spec.resolved(content)
+	if err != nil {
+		return patchStatusUnknown
 	}
 
 	if spec.searchPrefix == "" && spec.searchSuffix == "" {
@@ -360,6 +404,10 @@ func applyPatch(filePath string, spec patchSpec) error {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to read file: %w", err)
+	}
+	spec, err = spec.resolved(content)
+	if err != nil {
+		return fmt.Errorf("pattern not found - file may have been updated or has unexpected format: %w", err)
 	}
 
 	if spec.searchPrefix == "" && spec.searchSuffix == "" {

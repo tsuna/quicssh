@@ -7,20 +7,23 @@ import (
 	"testing"
 )
 
-// devportExcerpt469 is the relevant excerpt of dist/extension/extension.js
-// from Dev Containers 0.469.0; devportExcerpt475 is the same from 0.475.0,
-// where only the minified identifiers changed.
-const devportExcerpt469 = `let{commit:b,quality:k}=e.product,I=Ne.posix.join(Mi(t),` + "`" + `.connection-token-${b}${k==="stable"?"":` + "`" + `-${k}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `),O=Ne.posix.join(Mi(t),` + "`" + `.devport-${b}${k==="stable"?"":` + "`" + `-${k}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `);if(w.length){e.output.write(` + "`" + `Extension host agent is already running.\r`
+// The devportExcerpt* constants are the relevant excerpts of
+// dist/extension/extension.js from Dev Containers releases, which differ only
+// in minified identifiers. Each starts with the declaration of the mount
+// namespace variable that the patch reads the name of.
+const devportExcerpt469 = `{processes:d,mntNS:m}=await gk(f);let{commit:b,quality:k}=e.product,I=Ne.posix.join(Mi(t),` + "`" + `.connection-token-${b}${k==="stable"?"":` + "`" + `-${k}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `),O=Ne.posix.join(Mi(t),` + "`" + `.devport-${b}${k==="stable"?"":` + "`" + `-${k}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `);if(w.length){e.output.write(` + "`" + `Extension host agent is already running.\r`
 
-const devportExcerpt475 = `let{commit:b,quality:T}=e.product,I=Le.posix.join(Bi(t),` + "`" + `.connection-token-${b}${T==="stable"?"":` + "`" + `-${T}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `),M=Le.posix.join(Bi(t),` + "`" + `.devport-${b}${T==="stable"?"":` + "`" + `-${T}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `);if(w.length){e.output.write(` + "`" + `Extension host agent is already running.\r`
+const devportExcerpt475 = `{processes:d,mntNS:m}=await gk(f);let{commit:b,quality:T}=e.product,I=Le.posix.join(Bi(t),` + "`" + `.connection-token-${b}${T==="stable"?"":` + "`" + `-${T}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `),M=Le.posix.join(Bi(t),` + "`" + `.devport-${b}${T==="stable"?"":` + "`" + `-${T}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `);if(w.length){e.output.write(` + "`" + `Extension host agent is already running.\r`
+
+const devportExcerpt486 = `{processes:f,mntNS:m}=await Ek(d);let{commit:D,quality:I}=e.product,P=Ae.posix.join(ji(t),` + "`" + `.connection-token-${D}${I==="stable"?"":` + "`" + `-${I}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `),M=Ae.posix.join(ji(t),` + "`" + `.devport-${D}${I==="stable"?"":` + "`" + `-${I}` + "`" + `}${e.web?"-web":""}${t.legacy?"-legacy":""}` + "`" + `);if(v.length){e.output.write(` + "`" + `Extension host agent is already running.\r`
 
 // devportPatched returns the expected result of patching excerpt: only the
 // .devport- path (the second occurrence of the legacy suffix) gains the mount
-// namespace id.
-func devportPatched(excerpt string) string {
+// namespace id, read from the variable named mntNS.
+func devportPatched(excerpt, mntNS string) string {
 	const legacy = `${t.legacy?"-legacy":""}`
 	i := strings.LastIndex(excerpt, legacy) + len(legacy)
-	return excerpt[:i] + `${m?` + "`" + `-${m.replace(/\D/g,"")}` + "`" + `:""}` + excerpt[i:]
+	return excerpt[:i] + `${` + mntNS + `?` + "`" + `-${` + mntNS + `.replace(/\D/g,"")}` + "`" + `:""}` + excerpt[i:]
 }
 
 func TestDevContainersDevportPatch(t *testing.T) {
@@ -28,9 +31,13 @@ func TestDevContainersDevportPatch(t *testing.T) {
 		t.Fatalf("expected 1 spec, got %d", len(devContainersPatchSpecs))
 	}
 	spec := devContainersPatchSpecs[0]
-	for _, tc := range []struct{ version, original string }{
-		{"0.469.0", devportExcerpt469},
-		{"0.475.0", devportExcerpt475},
+	for _, tc := range []struct{ version, original, mntNS string }{
+		{"0.469.0", devportExcerpt469, "m"},
+		{"0.475.0", devportExcerpt475, "m"},
+		{"0.486.0", devportExcerpt486, "m"},
+		// A mount namespace variable with another name, after an unrelated
+		// earlier declaration that must not be picked.
+		{"renamed", "{processes:a,mntNS:z}=await x(y);" + strings.Replace(devportExcerpt486, "mntNS:m", "mntNS:$q", 1), "$q"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), spec.filename)
@@ -48,7 +55,7 @@ func TestDevContainersDevportPatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := devportPatched(tc.original); string(got) != want {
+			if want := devportPatched(tc.original, tc.mntNS); string(got) != want {
 				t.Fatalf("patched content mismatch\n got: %s\nwant: %s", got, want)
 			}
 			if st := checkPatchStatus(path, spec); st != patchStatusPatched {
