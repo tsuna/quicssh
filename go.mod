@@ -18,4 +18,4 @@ require (
 	golang.org/x/crypto v0.59.0 // indirect
 )
 
-replace github.com/quic-go/quic-go => github.com/tsuna/quic-go v0.0.0-20260921153030-5a28e421f87a
+replace github.com/quic-go/quic-go => github.com/tsuna/quic-go v0.0.0-20261211185345-6f75565c4835
