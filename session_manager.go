@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/signal"
@@ -413,13 +414,14 @@ func (m *SessionManager) Wait() {
 	<-m.cleanupDone
 }
 
-// dumpSessions prints information about all active sessions.
+// dumpSessions prints information about all active sessions to the standard logger.
 func (m *SessionManager) dumpSessions() {
+	// Always log, regardless of --verbose, since this is explicitly requested via SIGUSR1.
 	now := time.Now()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	m.logf("=== Session Dump (%d sessions) ===", len(m.sessions))
+	log.Printf("=== Session Dump (%d sessions) ===", len(m.sessions))
 	for _, sess := range m.sessions {
 		sess.mu.Lock()
 		idle := time.Since(sess.lastActivity)
@@ -439,13 +441,13 @@ func (m *SessionManager) dumpSessions() {
 
 		reconnectCount, lastReconnect := sess.ReconnectStats()
 
-		m.logf("  Session %s: pid=%d (from=%q) idle=%v reconnects=%d (last: %s)",
+		log.Printf("  Session %s: pid=%d (from=%q) idle=%v reconnects=%d (last: %s)",
 			sess, clientPID, grandparentProcess, idle.Round(time.Second),
 			reconnectCount, timeAgo(lastReconnect, now))
-		m.logf("    SendBuf: %s/%d frames (seq %d-%d) nextSendSeq=%d lastRecvSeq=%d",
+		log.Printf("    SendBuf: %s/%d frames (seq %d-%d) nextSendSeq=%d lastRecvSeq=%d",
 			fmtBytes(sendBufSize), sendBufFrames, sendBufMinSeq, sendBufMaxSeq,
 			nextSendSeq, lastRecvSeq)
-		m.logf("    QUIC Stats: RTT=%v (min=%v, σ=%v), sent=%s/%dpkts, recv=%s/%dpkts, lost=%s/%dpkts",
+		log.Printf("    QUIC Stats: RTT=%v (min=%v, σ=%v), sent=%s/%dpkts, recv=%s/%dpkts, lost=%s/%dpkts",
 			connStats.SmoothedRTT.Round(time.Millisecond),
 			connStats.MinRTT.Round(time.Millisecond),
 			connStats.MeanDeviation.Round(time.Millisecond),
@@ -453,7 +455,7 @@ func (m *SessionManager) dumpSessions() {
 			fmtBytes(connStats.BytesReceived), connStats.PacketsReceived,
 			fmtBytes(connStats.BytesLost), connStats.PacketsLost)
 	}
-	m.logf("=== End Session Dump ===")
+	log.Printf("=== End Session Dump ===")
 }
 
 // terminateInactiveSessions terminates all sessions that have been inactive
